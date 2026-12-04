@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "chown $*" >>"${STUB_LOG:-/dev/null}"

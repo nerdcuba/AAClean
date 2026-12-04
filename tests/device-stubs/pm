@@ -1,0 +1,16 @@
+#!/bin/sh
+echo "pm $*" >>"${STUB_LOG:-/dev/null}"
+pkgs=${FAKE_PKGS-com.google.android.gsf com.google.android.gms com.android.vending}
+case "$1" in
+path)
+	case " $pkgs " in *" $2 "*) echo "package:/data/app/$2/base.apk" ;; *) exit 1 ;; esac
+	;;
+clear)
+	case " ${FAKE_CLEAR_FAIL:-} " in *" $2 "*)
+		echo "Error: java.lang.SecurityException: Cannot clear data for a protected package: $2"
+		exit 1
+		;;
+	esac
+	echo Success
+	;;
+esac

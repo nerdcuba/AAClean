@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake binary XML: first line "ABX", the rest is text XML.
+echo "abx2xml $*" >>"${STUB_LOG:-/dev/null}"
+tail -n +2 "$1" >"$2"

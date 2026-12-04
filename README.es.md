@@ -41,6 +41,16 @@ chmod +x aclean.sh
 
 Con `./aclean.sh --help` ves todas las opciones.
 
+## 📱 Módulo (Magisk, KernelSU, APatch)
+
+Usa AAClean en el propio teléfono, sin PC. Descarga `AAClean-vX.zip` de [Releases](https://github.com/nerdcuba/AAClean/releases) e instálalo desde tu gestor de root.
+
+- **Botón Action**: el primer toque muestra la info del dispositivo; vuelve a tocar antes de 60 segundos para limpiar.
+- **WebUI**: abre el módulo en KernelSU o APatch para limpiar, dar un Android ID nuevo a una app, hacer copias, restaurar y reiniciar. En Magisk usa [KsuWebUI](https://github.com/5ec1cff/KsuWebUIStandalone) o [MMRL](https://github.com/MMRLApp/MMRL).
+- **Terminal** (Termux, adb shell): `su -c aaclean help`
+- Los ajustes están en `/data/adb/aaclean/config` y las copias en `/data/adb/aaclean/backups/`. Estas copias tienen el mismo formato que las del script de PC.
+- Las actualizaciones aparecen solas en el gestor de root.
+
 ## 🔍 Qué hace
 
 | Paso | En el dispositivo | Resultado |
