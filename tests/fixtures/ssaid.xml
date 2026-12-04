@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<settings version="-1">
+<setting id="0" name="userkey" value="00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF" package="android" defaultValue="00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF" defaultSysSet="true" tag="null" />
+<setting id="1" name="10150" value="1111111111111111" package="com.example.app" defaultValue="1111111111111111" defaultSysSet="false" tag="null" />
+<setting id="2" name="10151" value="2222222222222222" package="com.example.app2" defaultValue="2222222222222222" defaultSysSet="false" tag="null" />
+</settings>
