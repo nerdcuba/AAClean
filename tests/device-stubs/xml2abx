@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "xml2abx $*" >>"${STUB_LOG:-/dev/null}"
+[ "${FAKE_WRITE_FAIL:-0}" = 1 ] && exit 1
+{ echo ABX; cat "$1"; } >"$2"

@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-04
+
+### Added
+- **Module for Magisk, KernelSU and APatch** (`AAClean-v2.1.0.zip`), to use AAClean on the phone:
+  - Action button: the first tap shows diagnostics, a second tap within 60 seconds cleans.
+  - WebUI (KernelSU and APatch, or Magisk through KsuWebUI/MMRL): clean, new Android ID
+    per app or for all apps, backups, restore and reboot.
+  - Terminal command `su -c aaclean` (POSIX sh: works with mksh, ash, BusyBox and toybox).
+  - Backups in `/data/adb/aaclean/backups`, in the same format as the PC script's.
+  - Update channel (`updateJson`), so updates show up in the root manager.
+- `build-module.sh`, which checks that all version numbers match before building.
+- Module tests (28) and CI: module zip build, tests under BusyBox ash,
+  and a release workflow that attaches the zip and the script to each tag.
+
 ## [2.0.0] - 2026-12-04
 
 ### Added

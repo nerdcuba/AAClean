@@ -1,3 +1,4 @@
 aaclean-backups/
 *.log
 PLAN.md
+dist/

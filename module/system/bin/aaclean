@@ -1,0 +1,625 @@
+#!/system/bin/sh
+#
+# AAClean on-device engine — runs as root on the phone.
+# Works with Magisk, KernelSU and APatch (mksh, ash, BusyBox and toybox).
+# https://github.com/nerdcuba/AAClean — MIT License
+#
+# Usage: aaclean <command> [options]   (see: aaclean help)
+
+VERSION="2.1.0"
+BRAND_URL="github.com/nerdcuba/AAClean"
+
+# Every path can be prefixed for tests with AACLEAN_ROOTFS.
+ROOTFS=${AACLEAN_ROOTFS:-}
+DATA_DIR=${AACLEAN_DATA_DIR:-$ROOTFS/data/adb/aaclean}
+BACKUP_DIR=$DATA_DIR/backups
+CONFIG_FILE=$DATA_DIR/config
+GSF_DATA=$ROOTFS/data/data/com.google.android.gsf
+SSAID_FILE=$ROOTFS/data/system/users/0/settings_ssaid.xml
+TMP_DIR=$ROOTFS/data/local/tmp/aaclean-dev
+
+EXIT_OK=0
+EXIT_ERROR=1
+EXIT_USAGE=2
+EXIT_STEP_FAILED=3
+
+ALL_STEPS="gsf gms vending"
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+STEPS_OK=0
+STEPS_FAIL=0
+STEPS_SKIP=0
+CHANGED=0
+
+say() { printf '%s\n' "$*"; }
+title() { printf '\n== %s ==\n' "$*"; }
+ok() {
+	STEPS_OK=$((STEPS_OK + 1))
+	say "  ✓ $*"
+}
+fail() {
+	STEPS_FAIL=$((STEPS_FAIL + 1))
+	say "  ✗ $*"
+}
+skip() {
+	STEPS_SKIP=$((STEPS_SKIP + 1))
+	say "  ⏭ $*"
+}
+note() { say "  • $*"; }
+die() {
+	say "✗ $1" >&2
+	exit "${2:-$EXIT_ERROR}"
+}
+
+# awk is not part of toybox: fall back to the root manager's BusyBox.
+find_awk() {
+	if command -v awk >/dev/null 2>&1; then
+		AWK="awk"
+		return 0
+	fi
+	for bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do
+		if [ -x "$bb" ]; then
+			AWK="$bb awk"
+			return 0
+		fi
+	done
+	return 1
+}
+
+step_pkg() {
+	case "$1" in
+	gsf) echo com.google.android.gsf ;;
+	gms) echo com.google.android.gms ;;
+	vending) echo com.android.vending ;;
+	*) return 1 ;;
+	esac
+}
+
+step_label() {
+	case "$1" in
+	gsf) echo "Google Services Framework (GSF ID)" ;;
+	gms) echo "Google Play Services (incl. Advertising ID)" ;;
+	vending) echo "Google Play Store" ;;
+	*) return 1 ;;
+	esac
+}
+
+profile_steps() {
+	case "$1" in
+	full) echo "gsf gms vending" ;;
+	notifications) echo "gsf gms" ;;
+	store) echo "vending" ;;
+	*) return 1 ;;
+	esac
+}
+
+valid_package_name() {
+	case "$1" in
+	'' | *[!A-Za-z0-9._]* | .* | *. | android) return 1 ;;
+	*.*) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+# Loads KEY=value settings written by the WebUI or by hand (never sourced).
+config_get() {
+	[ -f "$CONFIG_FILE" ] || return 1
+	sed -n "s/^$1=//p" "$CONFIG_FILE" | tail -n 1 | tr -cd 'A-Za-z0-9._,-'
+}
+
+root_manager() {
+	if [ -d "$ROOTFS/data/adb/ksu" ]; then
+		echo "KernelSU${KSU_VER:+ $KSU_VER}"
+	elif [ -d "$ROOTFS/data/adb/ap" ]; then
+		echo "APatch${APATCH_VER:+ $APATCH_VER}"
+	elif [ -d "$ROOTFS/data/adb/magisk" ]; then
+		echo "Magisk${MAGISK_VER:+ $MAGISK_VER}"
+	else
+		echo "unknown"
+	fi
+}
+
+require_root() {
+	if [ "$(id -u)" != 0 ] && [ "${AACLEAN_TEST:-0}" != 1 ]; then
+		die "aaclean must run as root (try: su -c aaclean $*)"
+	fi
+}
+
+pkg_installed() {
+	pm path "$1" 2>/dev/null | grep -q '^package:'
+}
+
+pkg_version() {
+	dumpsys package "$1" 2>/dev/null | sed -n 's/.*versionName=//p' | head -n 1
+}
+
+rand_hex() {
+	od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'
+}
+
+timestamp() { date +%Y%m%d-%H%M%S; }
+
+# ---------------------------------------------------------------------------
+# GSF ID (needs sqlite3 on the device; Android does not ship it)
+# ---------------------------------------------------------------------------
+
+gsf_id() {
+	db=$GSF_DATA/databases/gservices.db
+	[ -f "$db" ] || return 1
+	command -v sqlite3 >/dev/null 2>&1 || return 1
+	id=$(sqlite3 "$db" "select value from main where name='android_id';" 2>/dev/null | head -n 1)
+	case "$id" in '' | *[!0-9-]*) return 1 ;; esac
+	echo "$id"
+}
+
+gsf_id_text() {
+	if id=$(gsf_id); then
+		printf '%s (hex %x)' "$id" "$id"
+	elif [ ! -f "$GSF_DATA/databases/gservices.db" ]; then
+		printf 'not generated yet'
+	else
+		printf 'unknown (sqlite3 not available on the device)'
+	fi
+}
+
+# ---------------------------------------------------------------------------
+# SSAID
+# ---------------------------------------------------------------------------
+
+ssaid_is_abx() {
+	[ "$(head -c 3 "$SSAID_FILE" 2>/dev/null)" = ABX ]
+}
+
+# $1 = package or "all", $2 = new value, $3 = file receiving the change count.
+# Reads text XML on stdin, writes the edited XML on stdout.
+ssaid_edit() {
+	# shellcheck disable=SC2086,SC2016 # $AWK may be "busybox awk"; awk program is single-quoted
+	$AWK -v target="$1" -v newval="$2" -v countfile="$3" '
+		{ buf = buf $0 "\n" }
+		END {
+			gsub(/\/>/, "/>\n", buf)
+			n = split(buf, lines, "\n")
+			changed = 0
+			for (i = 1; i <= n; i++) {
+				l = lines[i]
+				if (l ~ /^[ \t\r]*$/) continue
+				p = index(l, "<setting ")
+				if (p > 0) {
+					if (target == "all") {
+						pre = substr(l, 1, p - 1)
+						if (pre ~ /[^ \t\r]/) print pre
+						changed++
+						continue
+					}
+					if (index(l, "package=\"" target "\"") > 0) {
+						gsub(/ value="[^"]*"/, " value=\"" newval "\"", l)
+						gsub(/ defaultValue="[^"]*"/, " defaultValue=\"" newval "\"", l)
+						changed++
+					}
+				}
+				print l
+			}
+			print changed > countfile
+		}'
+}
+
+ssaid_entries() {
+	grep -o '<setting [^>]*package="[^"]*"' "$1" 2>/dev/null | grep -vc 'name="userkey"'
+}
+
+# Writes the current settings_ssaid.xml as text XML to $1; prints abx|xml.
+ssaid_read() {
+	if ssaid_is_abx; then
+		abx2xml "$SSAID_FILE" "$1" >/dev/null 2>&1 || return 1
+		echo abx
+	else
+		cp "$SSAID_FILE" "$1" 2>/dev/null || return 1
+		echo xml
+	fi
+	grep -q '<settings' "$1"
+}
+
+# Writes text XML $1 into settings_ssaid.xml using format $2.
+ssaid_write() {
+	new=$SSAID_FILE.aaclean
+	if [ "$2" = abx ]; then
+		xml2abx "$1" "$new" >/dev/null 2>&1 || return 1
+	else
+		cp "$1" "$new" || return 1
+	fi
+	chown 1000:1000 "$new" && chmod 600 "$new" && mv "$new" "$SSAID_FILE" || return 1
+	restorecon "$SSAID_FILE" >/dev/null 2>&1
+	return 0
+}
+
+do_ssaid() {
+	target=$1
+	if [ "$target" = all ]; then label="Android ID (SSAID) of all apps"; else label="Android ID (SSAID) of $target"; fi
+	find_awk || {
+		fail "$label — awk not found (no BusyBox)"
+		return
+	}
+	mkdir -p "$TMP_DIR"
+	fmt=$(ssaid_read "$TMP_DIR/ssaid.xml") || {
+		fail "$label — could not read $SSAID_FILE"
+		return
+	}
+	if [ "$target" != all ] && ! grep -q "package=\"$target\"" "$TMP_DIR/ssaid.xml"; then
+		skip "$label — app has no Android ID yet (not installed or never opened)"
+		return
+	fi
+	newval=$(rand_hex 8)
+	if ! ssaid_edit "$target" "$newval" "$TMP_DIR/count" <"$TMP_DIR/ssaid.xml" >"$TMP_DIR/ssaid.new.xml"; then
+		fail "$label — could not edit the XML"
+		return
+	fi
+	count=$(cat "$TMP_DIR/count" 2>/dev/null || echo 0)
+	if ! grep -q '<settings' "$TMP_DIR/ssaid.new.xml" || ! grep -q '</settings>' "$TMP_DIR/ssaid.new.xml"; then
+		fail "$label — edited XML looks invalid, nothing was written"
+		return
+	fi
+	if [ "$DRY" = 1 ]; then
+		ok "$label — would change $count entries (dry-run)"
+		return
+	fi
+	[ "$target" != all ] && am force-stop "$target" >/dev/null 2>&1
+	if ssaid_write "$TMP_DIR/ssaid.new.xml" "$fmt"; then
+		CHANGED=1
+		if [ "$target" = all ]; then
+			ok "$label — $count entries removed, new IDs after reboot"
+		else
+			ok "$label — new ID $newval (applies after reboot)"
+		fi
+	else
+		fail "$label — could not write $SSAID_FILE"
+	fi
+}
+
+# ---------------------------------------------------------------------------
+# Backup / restore (same format as the PC script, so backups are interchangeable)
+# ---------------------------------------------------------------------------
+
+do_backup() {
+	dir=$1
+	mkdir -p "$dir" || return 1
+	n=0
+	if [ -d "$GSF_DATA/databases" ] && tar -cf "$dir/gsf-databases.tar" -C "$GSF_DATA" databases 2>/dev/null && [ -s "$dir/gsf-databases.tar" ]; then
+		n=$((n + 1))
+	else
+		rm -f "$dir/gsf-databases.tar"
+	fi
+	if cp "$SSAID_FILE" "$dir/settings_ssaid.xml" 2>/dev/null; then
+		n=$((n + 1))
+	fi
+	{
+		echo "aaclean_version=$VERSION"
+		echo "date=$(date '+%Y-%m-%d %H:%M:%S')"
+		echo "serial=$(getprop ro.serialno)"
+		echo "model=$(getprop ro.product.manufacturer) $(getprop ro.product.model)"
+		echo "android=$(getprop ro.build.version.release)"
+		echo "sdk=$(getprop ro.build.version.sdk)"
+		echo "gsf_id=$(gsf_id)"
+		echo "source=device"
+	} >"$dir/aaclean-backup.txt"
+	chmod -R 700 "$dir"
+	[ "$n" -gt 0 ]
+}
+
+latest_backup() {
+	# shellcheck disable=SC2012 # names are timestamps, no special characters
+	ls -1 "$BACKUP_DIR" 2>/dev/null | sort | tail -n 1
+}
+
+cmd_backups() {
+	[ -d "$BACKUP_DIR" ] || return 0
+	if [ "${1:-}" = --names ]; then
+		# shellcheck disable=SC2012
+		ls -1 "$BACKUP_DIR" | sort -r
+		return 0
+	fi
+	title "Backups in $BACKUP_DIR"
+	# shellcheck disable=SC2012
+	for b in $(ls -1 "$BACKUP_DIR" | sort -r); do
+		gid=$(sed -n 's/^gsf_id=//p' "$BACKUP_DIR/$b/aaclean-backup.txt" 2>/dev/null)
+		note "$b${gid:+  (GSF ID $gid)}"
+	done
+}
+
+cmd_restore() {
+	name=${1:-latest}
+	if [ "$name" = latest ]; then name=$(latest_backup); fi
+	[ -n "$name" ] || die "No backups found in $BACKUP_DIR"
+	case "$name" in
+	/*) dir=$name ;;
+	*[!A-Za-z0-9._-]* | .*) die "Invalid backup name: $name" "$EXIT_USAGE" ;;
+	*) dir=$BACKUP_DIR/$name ;;
+	esac
+	[ -f "$dir/aaclean-backup.txt" ] || die "Not an AAClean backup: $dir"
+
+	title "Restore $dir"
+	if [ "$DRY" = 1 ]; then
+		note "dry-run: would restore GSF data and Android IDs from this backup"
+		return 0
+	fi
+	if [ -f "$dir/gsf-databases.tar" ]; then
+		am force-stop com.google.android.gms >/dev/null 2>&1
+		am force-stop com.google.android.gsf >/dev/null 2>&1
+		uid=$(stat -c %u "$GSF_DATA" 2>/dev/null) || uid=""
+		if [ -z "$uid" ]; then
+			# shellcheck disable=SC2046 # split "ls -n" columns on purpose
+			set -- $(ls -nd "$GSF_DATA" 2>/dev/null)
+			uid=${3:-}
+		fi
+		if [ -n "$uid" ] && rm -rf "$GSF_DATA/databases" && tar -xf "$dir/gsf-databases.tar" -C "$GSF_DATA" &&
+			chown -R "$uid:$uid" "$GSF_DATA/databases"; then
+			restorecon -R "$GSF_DATA/databases" >/dev/null 2>&1
+			CHANGED=1
+			ok "GSF databases restored"
+		else
+			fail "GSF databases could not be restored"
+		fi
+	fi
+	if [ -f "$dir/settings_ssaid.xml" ]; then
+		if cp "$dir/settings_ssaid.xml" "$SSAID_FILE.aaclean" && chown 1000:1000 "$SSAID_FILE.aaclean" &&
+			chmod 600 "$SSAID_FILE.aaclean" && mv "$SSAID_FILE.aaclean" "$SSAID_FILE"; then
+			restorecon "$SSAID_FILE" >/dev/null 2>&1
+			CHANGED=1
+			ok "Per-app Android IDs (SSAID) restored"
+		else
+			fail "Per-app Android IDs (SSAID) could not be restored"
+		fi
+	fi
+}
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+cmd_doctor() {
+	title "AAClean $VERSION — doctor"
+	note "Device:      $(getprop ro.product.manufacturer) $(getprop ro.product.model)"
+	note "Android:     $(getprop ro.build.version.release) (SDK $(getprop ro.build.version.sdk))"
+	note "Root:        $(root_manager)"
+	note "SELinux:     $(getenforce 2>/dev/null)"
+	for s in $ALL_STEPS; do
+		p=$(step_pkg "$s")
+		if pkg_installed "$p"; then
+			note "$(printf '%-12s' "$s:") $p $(pkg_version "$p")"
+		else
+			note "$(printf '%-12s' "$s:") $p (not installed)"
+		fi
+	done
+	note "GSF ID:      $(gsf_id_text)"
+	if [ -f "$SSAID_FILE" ]; then
+		mkdir -p "$TMP_DIR"
+		if fmt=$(ssaid_read "$TMP_DIR/doctor.xml"); then
+			note "SSAID file:  $fmt, $(ssaid_entries "$TMP_DIR/doctor.xml") app entries"
+		else
+			note "SSAID file:  could not read"
+		fi
+	else
+		note "SSAID file:  not found"
+	fi
+	# shellcheck disable=SC2012
+	note "Backups:     $(ls -1 "$BACKUP_DIR" 2>/dev/null | wc -l | tr -d ' ') in $BACKUP_DIR"
+}
+
+cmd_clean() {
+	steps=$(profile_steps "$PROFILE")
+	[ -n "$ONLY" ] && steps=$(echo "$ONLY" | tr ',' ' ')
+	sel=""
+	for s in $ALL_STEPS; do
+		case " $steps " in *" $s "*) ;; *) continue ;; esac
+		case ",$SKIP," in *",$s,"*) continue ;; esac
+		sel="$sel $s"
+	done
+	sel=${sel# }
+	[ -n "$sel" ] || [ -n "$SSAID" ] || die "Nothing to do: every step was skipped" "$EXIT_USAGE"
+
+	title "AAClean $VERSION"
+	note "Device: $(getprop ro.product.manufacturer) $(getprop ro.product.model), Android $(getprop ro.build.version.release), root: $(root_manager)"
+	[ "$DRY" = 1 ] && note "Dry-run: nothing will be changed"
+
+	if [ "$BACKUP" = 1 ]; then
+		title "Backup"
+		bdir=$BACKUP_DIR/$(timestamp)
+		if [ "$DRY" = 1 ]; then
+			note "would back up to $bdir"
+		elif do_backup "$bdir"; then
+			note "saved to $bdir"
+		else
+			die "Backup failed; nothing was changed (use --no-backup to clean without one)"
+		fi
+	fi
+
+	title "Cleaning"
+	for s in $sel; do
+		p=$(step_pkg "$s")
+		l=$(step_label "$s")
+		if ! pkg_installed "$p"; then
+			skip "$l — not installed"
+			continue
+		fi
+		if [ "$DRY" = 1 ]; then
+			ok "$l — would run: pm clear $p (dry-run)"
+			continue
+		fi
+		out=$(pm clear "$p" 2>&1)
+		case "$out" in
+		*Success*)
+			CHANGED=1
+			ok "$l"
+			;;
+		*) fail "$l — $(printf '%s' "${out:-no output}" | head -n 1)" ;;
+		esac
+	done
+	[ -n "$SSAID" ] && do_ssaid "$SSAID"
+
+	title "Summary"
+	say "  $STEPS_OK ok, $STEPS_FAIL failed, $STEPS_SKIP skipped"
+	case " $sel " in *" gsf "*)
+		[ "$CHANGED" = 1 ] && note "New GSF ID after reboot + Google check-in. If Play Protect says 'not certified', register it at google.com/android/uncertified"
+		;;
+	esac
+}
+
+finish() {
+	rm -rf "$TMP_DIR"
+	if [ "$CHANGED" = 1 ]; then
+		if [ "$REBOOT" = 1 ]; then
+			say ""
+			say "Rebooting in 3 seconds..."
+			sleep 3
+			svc power reboot >/dev/null 2>&1 || reboot
+		else
+			say ""
+			say "⚠ Reboot the device to apply the changes."
+		fi
+	fi
+	[ "$STEPS_FAIL" -gt 0 ] && exit "$EXIT_STEP_FAILED"
+	say ""
+	say "Done. $BRAND_URL"
+	exit "$EXIT_OK"
+}
+
+usage() {
+	cat <<EOF
+AAClean $VERSION (on-device) — Google Services cleaner for Android 14 · 15 · 16
+$BRAND_URL
+
+Usage: aaclean <command> [options]          (run as root: su -c aaclean ...)
+
+Commands:
+  clean            Clear GSF, Play Services and Play Store (backup first)
+  ssaid PKG|all    New Android ID for one app or every app
+  doctor           Show device diagnostics (changes nothing)
+  backup           Make a backup in $BACKUP_DIR
+  backups          List backups
+  restore [NAME]   Restore a backup (default: the latest)
+  help, version
+
+Options for clean:
+  -p, --profile NAME   full (default) | notifications | store
+      --only LIST      gsf,gms,vending
+      --skip LIST      steps to leave out
+      --ssaid PKG|all  also give apps a new Android ID
+      --no-backup      do not back up first
+
+Common options:
+  -n, --dry-run        show what would be done
+  -r, --reboot         reboot automatically when something changed
+EOF
+}
+
+validate_steps() {
+	for s in $(echo "$1" | tr ',' ' '); do
+		step_pkg "$s" >/dev/null || die "Unknown step '$s' (valid: gsf, gms, vending)" "$EXIT_USAGE"
+	done
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+main() {
+	cmd=${1:-help}
+	[ $# -gt 0 ] && shift
+
+	PROFILE=$(config_get PROFILE) || PROFILE=""
+	profile_steps "${PROFILE:-x}" >/dev/null 2>&1 || PROFILE=full
+	BACKUP=1
+	[ "$(config_get BACKUP)" = 0 ] && BACKUP=0
+	REBOOT=0
+	ONLY=""
+	SKIP=""
+	SSAID=""
+	DRY=0
+	ARG=""
+
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		-p | --profile)
+			[ -n "${2:-}" ] || die "$1 requires a value" "$EXIT_USAGE"
+			profile_steps "$2" >/dev/null || die "Unknown profile '$2'" "$EXIT_USAGE"
+			PROFILE=$2
+			shift
+			;;
+		--only)
+			[ -n "${2:-}" ] || die "$1 requires a value" "$EXIT_USAGE"
+			validate_steps "$2"
+			ONLY=$2
+			shift
+			;;
+		--skip)
+			[ -n "${2:-}" ] || die "$1 requires a value" "$EXIT_USAGE"
+			validate_steps "$2"
+			SKIP=$2
+			shift
+			;;
+		--ssaid)
+			[ -n "${2:-}" ] || die "$1 requires a value" "$EXIT_USAGE"
+			SSAID=$2
+			shift
+			;;
+		--no-backup) BACKUP=0 ;;
+		-n | --dry-run) DRY=1 ;;
+		-r | --reboot) REBOOT=1 ;;
+		--names) ARG=--names ;;
+		-*) die "Unknown option: $1 (see: aaclean help)" "$EXIT_USAGE" ;;
+		*)
+			[ -z "$ARG" ] || die "Unexpected argument: $1" "$EXIT_USAGE"
+			ARG=$1
+			;;
+		esac
+		shift
+	done
+
+	if [ -n "$SSAID" ] && [ "$SSAID" != all ] && ! valid_package_name "$SSAID"; then
+		die "Invalid package name: $SSAID" "$EXIT_USAGE"
+	fi
+
+	case "$cmd" in
+	help | -h | --help)
+		usage
+		exit "$EXIT_OK"
+		;;
+	version | -V | --version)
+		echo "AAClean $VERSION (on-device)"
+		exit "$EXIT_OK"
+		;;
+	esac
+
+	require_root "$cmd"
+	case "$cmd" in
+	doctor) cmd_doctor ;;
+	clean) cmd_clean ;;
+	ssaid)
+		[ -n "$ARG" ] || die "Usage: aaclean ssaid PKG|all" "$EXIT_USAGE"
+		if [ "$ARG" != all ] && ! valid_package_name "$ARG"; then die "Invalid package name: $ARG" "$EXIT_USAGE"; fi
+		title "AAClean $VERSION"
+		if [ "$BACKUP" = 1 ] && [ "$DRY" = 0 ]; then
+			bdir=$BACKUP_DIR/$(timestamp)
+			do_backup "$bdir" || die "Backup failed; nothing was changed (use --no-backup to continue without one)"
+			note "Backup saved to $bdir"
+		fi
+		do_ssaid "$ARG"
+		;;
+	backup)
+		bdir=$BACKUP_DIR/$(timestamp)
+		if [ "$DRY" = 1 ]; then note "would back up to $bdir"; elif do_backup "$bdir"; then ok "Backup saved to $bdir"; else fail "Backup failed"; fi
+		;;
+	backups)
+		cmd_backups "$ARG"
+		exit "$EXIT_OK"
+		;;
+	restore) cmd_restore "$ARG" ;;
+	*) die "Unknown command: $cmd (see: aaclean help)" "$EXIT_USAGE" ;;
+	esac
+	[ "$cmd" = doctor ] && exit "$EXIT_OK"
+	finish
+}
+
+main "$@"

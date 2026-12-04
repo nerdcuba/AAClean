@@ -1,0 +1,8 @@
+#!/bin/sh
+case "$1" in
+ro.build.version.release) echo "${FAKE_RELEASE:-15}" ;;
+ro.build.version.sdk) echo "${FAKE_SDK:-35}" ;;
+ro.product.model) echo "Pixel 8" ;;
+ro.product.manufacturer) echo Google ;;
+ro.serialno) echo ABC123 ;;
+esac

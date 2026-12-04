@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AAClean</title>
+<style>
+  :root {
+    --bg: #f6f8fa; --card: #ffffff; --text: #1b1f24; --muted: #59636e;
+    --border: #d8dee4; --brand: #0891b2; --brand-ink: #ffffff;
+    --danger: #cf222e; --ok: #1a7f37; --code: #eef2f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #9198a1;
+      --border: #30363d; --brand: #22d3ee; --brand-ink: #062a33;
+      --danger: #f85149; --ok: #3fb950; --code: #0b0f14;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px 32px;
+  }
+  header { margin: 8px 0 16px; }
+  .logo {
+    font: 700 9px/1.1 ui-monospace, "SFMono-Regular", Menlo, monospace;
+    color: var(--brand); white-space: pre; margin: 0; overflow-x: auto;
+  }
+  .tagline { margin: 6px 0 0; font-weight: 600; }
+  .by { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .by b { color: #c026d3; font-weight: 600; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; margin: 0 0 12px;
+  }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  p.hint { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 0 0 4px; }
+  select, input[type=text] {
+    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font: inherit; margin: 0 0 10px;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .check { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 14px; color: var(--text); }
+  button {
+    font: 600 14px/1 system-ui, sans-serif; padding: 11px 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  }
+  button.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+  button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+  button:disabled { opacity: .5; }
+  pre {
+    background: var(--code); border-radius: 8px; padding: 10px; margin: 0;
+    font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word;
+    max-height: 320px; overflow: auto;
+  }
+  ul.backups { list-style: none; padding: 0; margin: 0 0 10px; }
+  ul.backups li {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 0; border-bottom: 1px solid var(--border); font: 13px ui-monospace, Menlo, monospace;
+  }
+  ul.backups li:last-child { border-bottom: 0; }
+  .empty { color: var(--muted); font-size: 13px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 20px; }
+</style>
+</head>
+<body>
+<header>
+<pre class="logo">    _        _      ____ _
+   / \      / \    / ___| | ___  __ _ _ __
+  / _ \    / _ \  | |   | |/ _ \/ _` | '_ \
+ / ___ \  / ___ \ | |___| |  __/ (_| | | | |
+/_/   \_\/_/   \_\ \____|_|\___|\__,_|_| |_|</pre>
+  <p class="tagline">Google Services cleaner for Android 14 · 15 · 16</p>
+  <p class="by">v2.1.0 · by <b>@nerdcuba</b> · github.com/nerdcuba/AAClean</p>
+</header>
+
+<section class="card">
+  <h2>🩺 Device</h2>
+  <pre id="doctor">Loading…</pre>
+</section>
+
+<section class="card">
+  <h2>🧹 Clean</h2>
+  <label for="profile">Profile</label>
+  <select id="profile">
+    <option value="full">Full: GSF + Play Services + Play Store</option>
+    <option value="notifications">Notifications: GSF + Play Services</option>
+    <option value="store">Store: Play Store only</option>
+  </select>
+  <label class="check"><input type="checkbox" id="backup" checked> Back up first (recommended)</label>
+  <label class="check"><input type="checkbox" id="actionReboot"> Action button reboots automatically</label>
+  <p class="hint">You may need to sign in to Google again. Wallet cards and Find My Device may be reset.</p>
+  <button class="primary" data-confirm id="cleanBtn">Clean</button>
+</section>
+
+<section class="card">
+  <h2>🆔 New Android ID (SSAID)</h2>
+  <p class="hint">Apps that use it (banks, messengers) will ask you to log in again. Reboot to apply.</p>
+  <label for="pkg">App package</label>
+  <input type="text" id="pkg" placeholder="com.example.app" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div class="row">
+    <button class="primary" data-confirm id="ssaidBtn">New ID for this app</button>
+    <button data-confirm id="ssaidAllBtn">New ID for all apps</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2>💾 Backups</h2>
+  <ul class="backups" id="backups"><li class="empty">Loading…</li></ul>
+  <button id="backupBtn">Back up now</button>
+</section>
+
+<section class="card">
+  <h2>📋 Output</h2>
+  <pre id="out">Nothing run yet.</pre>
+  <div class="row" style="margin-top:10px">
+    <button class="danger" data-confirm id="rebootBtn">Reboot</button>
+  </div>
+</section>
+
+<footer>AAClean · MIT License</footer>
+
+<script>
+  const BIN = 'sh /data/adb/modules/aaclean/system/bin/aaclean';
+  const CONFIG = '/data/adb/aaclean/config';
+  const PKG_RE = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/;
+  const $ = (id) => document.getElementById(id);
+
+  let seq = 0;
+  // KernelSU / APatch WebUI bridge: ksu.exec(cmd, optionsJson, callbackName)
+  function exec(cmd) {
+    return new Promise((resolve) => {
+      if (typeof ksu === 'undefined') {
+        resolve({ errno: 127, stdout: '', stderr: 'WebUI bridge not available: open this page from KernelSU, APatch, KsuWebUI or MMRL.' });
+        return;
+      }
+      const cb = `aaclean_cb_${Date.now()}_${seq++}`;
+      window[cb] = (errno, stdout, stderr) => { delete window[cb]; resolve({ errno, stdout, stderr }); };
+      ksu.exec(cmd, '{}', cb);
+    });
+  }
+
+  function toast(msg) {
+    try { ksu.toast(msg); } catch (e) { /* not available outside the manager */ }
+  }
+
+  function show(r) {
+    $('out').textContent = (r.stdout || '') + (r.stderr ? '\n' + r.stderr : '') || `exit code ${r.errno}`;
+  }
+
+  async function run(cmd, button) {
+    document.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    $('out').textContent = 'Running…';
+    const r = await exec(cmd);
+    show(r);
+    document.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    toast(r.errno === 0 ? 'Done' : `Finished with code ${r.errno}`);
+    loadBackups();
+    return r;
+  }
+
+  // Buttons marked data-confirm need a second tap within 4 seconds.
+  function confirmTap(button, action) {
+    button.addEventListener('click', () => {
+      if (button.dataset.armed === '1') {
+        button.dataset.armed = '';
+        button.textContent = button.dataset.label;
+        action();
+        return;
+      }
+      button.dataset.label = button.textContent;
+      button.dataset.armed = '1';
+      button.textContent = 'Tap again to confirm';
+      setTimeout(() => {
+        if (button.dataset.armed === '1') {
+          button.dataset.armed = '';
+          button.textContent = button.dataset.label;
+        }
+      }, 4000);
+    });
+  }
+
+  async function loadDoctor() {
+    const r = await exec(`${BIN} doctor 2>&1`);
+    $('doctor').textContent = r.stdout || r.stderr || 'No output';
+  }
+
+  async function loadConfig() {
+    const r = await exec(`cat ${CONFIG} 2>/dev/null`);
+    const get = (k) => ((r.stdout || '').match(new RegExp(`^${k}=(.*)$`, 'm')) || [])[1];
+    const profile = get('PROFILE');
+    if (['full', 'notifications', 'store'].includes(profile)) $('profile').value = profile;
+    $('backup').checked = get('BACKUP') !== '0';
+    $('actionReboot').checked = get('ACTION_REBOOT') === '1';
+  }
+
+  async function saveConfig() {
+    const profile = ['full', 'notifications', 'store'].includes($('profile').value) ? $('profile').value : 'full';
+    const backup = $('backup').checked ? 1 : 0;
+    const reboot = $('actionReboot').checked ? 1 : 0;
+    await exec(`mkdir -p /data/adb/aaclean && printf 'PROFILE=%s\\nBACKUP=%s\\nACTION_REBOOT=%s\\n' ${profile} ${backup} ${reboot} > ${CONFIG}`);
+  }
+
+  async function loadBackups() {
+    const r = await exec(`${BIN} backups --names`);
+    const names = (r.stdout || '').split('\n').map((s) => s.trim()).filter((s) => /^[A-Za-z0-9._-]+$/.test(s));
+    const ul = $('backups');
+    ul.innerHTML = '';
+    if (!names.length) {
+      ul.innerHTML = '<li class="empty">No backups yet.</li>';
+      return;
+    }
+    for (const name of names) {
+      const li = document.createElement('li');
+      const span = document.createElement('span');
+      span.textContent = name;
+      const btn = document.createElement('button');
+      btn.textContent = 'Restore';
+      confirmTap(btn, () => run(`${BIN} restore ${name} 2>&1`, btn));
+      li.append(span, btn);
+      ul.append(li);
+    }
+  }
+
+  ['profile', 'backup', 'actionReboot'].forEach((id) => $(id).addEventListener('change', saveConfig));
+
+  confirmTap($('cleanBtn'), () => {
+    const profile = $('profile').value;
+    if (!['full', 'notifications', 'store'].includes(profile)) return;
+    run(`${BIN} clean -p ${profile}${$('backup').checked ? '' : ' --no-backup'} 2>&1`, $('cleanBtn'));
+  });
+
+  confirmTap($('ssaidBtn'), () => {
+    const pkg = $('pkg').value.trim();
+    if (!PKG_RE.test(pkg) || pkg === 'android') {
+      $('out').textContent = 'Enter a valid package name, for example com.example.app';
+      return;
+    }
+    run(`${BIN} ssaid ${pkg}${$('backup').checked ? '' : ' --no-backup'} 2>&1`, $('ssaidBtn'));
+  });
+
+  confirmTap($('ssaidAllBtn'), () => run(`${BIN} ssaid all${$('backup').checked ? '' : ' --no-backup'} 2>&1`, $('ssaidAllBtn')));
+
+  $('backupBtn').addEventListener('click', () => run(`${BIN} backup 2>&1`, $('backupBtn')));
+
+  confirmTap($('rebootBtn'), () => exec('svc power reboot || reboot'));
+
+  loadConfig();
+  loadDoctor();
+  loadBackups();
+</script>
+</body>
+</html>

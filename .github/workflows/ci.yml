@@ -10,7 +10,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ShellCheck
-        run: shellcheck aclean.sh tests/fake-adb && shellcheck -s bash tests/aaclean.bats
+        run: |
+          shellcheck aclean.sh tests/fake-adb
+          shellcheck -s bash tests/aaclean.bats tests/module.bats build-module.sh
+          shellcheck -s sh module/system/bin/aaclean module/customize.sh module/action.sh module/uninstall.sh tests/device-stubs/*
+
+  module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build module zip
+        run: ./build-module.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AAClean-module
+          path: dist/*.zip
 
   test:
     strategy:
@@ -33,7 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run tests with bash 3.2 (macOS default) and BusyBox tools
+      - name: Run tests with bash 3.2 (macOS default) and BusyBox ash/tools (like Android)
         run: |
           git clone --depth 1 --branch v1.11.1 https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats"
-          docker run --rm -v "$PWD":/src:ro -v "$RUNNER_TEMP/bats":/bats:ro -w /src bash:3.2 /bats/bin/bats tests/
+          docker run --rm -v "$PWD":/src:ro -v "$RUNNER_TEMP/bats":/bats:ro -w /src bash:3.2 \
+            sh -c 'apk add -q --no-cache sqlite && /bats/bin/bats tests/'

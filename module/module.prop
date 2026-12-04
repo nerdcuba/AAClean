@@ -1,0 +1,7 @@
+id=aaclean
+name=AAClean
+version=v2.1.0
+versionCode=210
+author=nerdcuba
+description=Google Services cleaner for Android 14/15/16. Action button cleans GSF, Play Services and Play Store (with backup). WebUI on KernelSU/APatch. Terminal: su -c aaclean help
+updateJson=https://raw.githubusercontent.com/nerdcuba/AAClean/main/module/update.json

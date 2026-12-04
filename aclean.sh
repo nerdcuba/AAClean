@@ -9,7 +9,7 @@
 
 set -uo pipefail
 
-VERSION="2.0.0"
+VERSION="2.1.0"
 BRAND_AUTHOR="@nerdcuba"
 BRAND_URL="github.com/nerdcuba/AAClean"
 BRAND_TAGLINE="Google Services cleaner for Android 14 · 15 · 16"

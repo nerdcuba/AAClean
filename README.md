@@ -41,6 +41,16 @@ chmod +x aclean.sh
 
 Run `./aclean.sh --help` to see every option.
 
+## 📱 Module (Magisk, KernelSU, APatch)
+
+Run AAClean on the phone, without a computer. Download `AAClean-vX.zip` from [Releases](https://github.com/nerdcuba/AAClean/releases) and install it from your root manager.
+
+- **Action button**: the first tap shows device info; tap again within 60 seconds to clean.
+- **WebUI**: open the module in KernelSU or APatch to clean, give apps a new Android ID, back up, restore and reboot. On Magisk, use [KsuWebUI](https://github.com/5ec1cff/KsuWebUIStandalone) or [MMRL](https://github.com/MMRLApp/MMRL).
+- **Terminal** (Termux, adb shell): `su -c aaclean help`
+- Settings are in `/data/adb/aaclean/config` and backups in `/data/adb/aaclean/backups/`. These backups use the same format as the PC script's.
+- Updates show up in the root manager automatically.
+
 ## 🔍 What it does
 
 | Step | On the device | Result |
